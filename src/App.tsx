@@ -1,20 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Download, Sparkles, User } from "lucide-react";
+import { Check, Copy, Download, Sparkles, User, Wifi, WifiOff } from "lucide-react";
 import { formatAyanamsha } from "./astro/ayanamsha";
 import { getActiveDasha } from "./astro/dasha";
 import { computeSkySnapshot } from "./astro/ephemeris";
 import { buildTextReport } from "./astro/report";
 import { detectActiveTransitSignals, evaluateGochar } from "./astro/vedha";
 import { GrahaTable } from "./components/GrahaTable";
+import { InstallButton } from "./components/InstallButton";
 import { JanmaTab } from "./components/JanmaTab";
 import { NorthIndianChart } from "./components/NorthIndianChart";
 import { PanchangDrawer } from "./components/PanchangDrawer";
 import { RashiPicker } from "./components/RashiPicker";
 import { SkyControls } from "./components/SkyControls";
+import { SouthIndianChart } from "./components/SouthIndianChart";
 import { UpcomingShifts } from "./components/UpcomingShifts";
 import { getCityById } from "./data/cities";
 import { RASHIS } from "./data/constants";
 import type {
+  ChartStyle,
   ChartViewMode,
   RashiIndex,
   ReferenceMode,
@@ -22,7 +25,7 @@ import type {
   StepSize,
 } from "./types/astro";
 import { downloadSvgAsPng } from "./utils/exportPng";
-import { loadPrefs, loadProfiles, savePrefs, saveProfiles } from "./utils/storage";
+import { loadPrefs, loadProfiles, mergeProfiles, savePrefs, saveProfiles } from "./utils/storage";
 import { dateToIstParts, formatIstDate, formatIstDateTime, localPartsToDate, stepMs } from "./utils/time";
 
 export function App() {
@@ -38,7 +41,12 @@ export function App() {
   const [chandraRashi, setChandraRashi] = useState<RashiIndex>(initialPrefs.chandraRashi);
   const [viewMode, setViewMode] = useState<ChartViewMode>(initialPrefs.viewMode);
   const [refMode, setRefMode] = useState<ReferenceMode>(initialPrefs.refMode);
+  const [chartStyle, setChartStyle] = useState<ChartStyle>(initialPrefs.chartStyle);
   const [copied, setCopied] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+  const [swReady, setSwReady] = useState<boolean>(false);
 
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
 
@@ -48,6 +56,25 @@ export function App() {
     [profiles, selectedProfileId]
   );
 
+  // Track online/offline & service worker readiness
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.ready
+        .then(() => setSwReady(true))
+        .catch(() => setSwReady(false));
+    }
+
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
   // Persist preferences
   useEffect(() => {
     savePrefs({
@@ -56,8 +83,9 @@ export function App() {
       chandraRashi,
       viewMode,
       refMode,
+      chartStyle,
     });
-  }, [selectedProfileId, cityId, chandraRashi, viewMode, refMode]);
+  }, [selectedProfileId, cityId, chandraRashi, viewMode, refMode, chartStyle]);
 
   // Play animation loop
   useEffect(() => {
@@ -125,6 +153,21 @@ export function App() {
     }
   };
 
+  const handleImportProfiles = (incoming: SavedProfile[], mode: "merge" | "replace") => {
+    setProfiles((prev) => {
+      const next = mergeProfiles(prev, incoming, mode);
+      saveProfiles(next);
+      if (mode === "replace" && next.length > 0) {
+        setSelectedProfileId(next[0].id);
+        const birthUtc = localPartsToDate(next[0].birthDate, next[0].birthTime, next[0].tzOffsetMinutes);
+        const snap = computeSkySnapshot(birthUtc, next[0].lat, next[0].lon);
+        const moon = snap.grahas.find((g) => g.id === "Chandra")!;
+        setChandraRashi(moon.rashi);
+      }
+      return next;
+    });
+  };
+
   // Live sky snapshot
   const skySnapshot = useMemo(
     () => computeSkySnapshot(skyDate, city.lat, city.lon),
@@ -163,6 +206,27 @@ export function App() {
     return lords;
   }, [activeDasha]);
 
+  // Compact 2-line plain-English sky brief (grounded, non-fatalistic)
+  const skyBrief = useMemo(() => {
+    const evalList = Object.values(evaluations);
+    const shubhClean = evalList.filter((e) => e.verdict === "Shubh").length;
+    const shubhVedha = evalList.filter((e) => e.verdict === "Shubh · Vedha").length;
+    const caution = evalList.filter((e) => e.verdict === "Caution").length;
+
+    const notableFlags = signals
+      .filter((s) => s.id !== "rahu-ketu-axis")
+      .map((s) => s.label);
+
+    const line1 = activeDasha && activeProfile
+      ? `${activeProfile.name} is in ${activeDasha.mahadasha.lord} MD · ${activeDasha.antardasha.lord} AD (watch ${activeDasha.mahadasha.lord} & ${activeDasha.antardasha.lord} transits first).`
+      : `Reading sky transits from ${RASHIS[refRashi].name} ${refLabel} (${RASHIS[refRashi].devanagari}).`;
+
+    const countsPart = `${shubhClean} unobstructed Shubh, ${shubhVedha} Vedha-obstructed, ${caution} Caution.`;
+    const flagsPart = notableFlags.length > 0 ? ` Active: ${notableFlags.join(" · ")}.` : "";
+
+    return { line1, line2: `${countsPart}${flagsPart}` };
+  }, [evaluations, signals, activeDasha, activeProfile, refRashi, refLabel]);
+
   const handleCopyReport = async () => {
     const text = buildTextReport({
       snapshot: skySnapshot,
@@ -179,7 +243,6 @@ export function App() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback textarea copy
       const ta = document.createElement("textarea");
       ta.value = text;
       document.body.appendChild(ta);
@@ -193,7 +256,10 @@ export function App() {
 
   const handleDownloadPng = () => {
     const { dateStr } = dateToIstParts(skyDate);
-    downloadSvgAsPng(chartSvgRef.current, `graha-${refLabel.toLowerCase()}-${dateStr}.png`);
+    downloadSvgAsPng(
+      chartSvgRef.current,
+      `graha-${chartStyle}-${refLabel.toLowerCase()}-${dateStr}.png`
+    );
   };
 
   const handleJumpSky = (d: Date) => {
@@ -206,7 +272,7 @@ export function App() {
   return (
     <div className="min-h-screen bg-[#16130f] text-[#efe6d8] flex flex-col">
       {/* Header */}
-      <header className="sticky top-0 z-20 bg-[#16130f]/95 backdrop-blur border-b border-[#2b241c]">
+      <header className="sticky top-0 z-20 bg-[#16130f]/95 backdrop-blur border-b border-[#2b241c] safe-top">
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-baseline gap-2.5">
             <h1 className="font-serif text-2xl font-semibold tracking-tight text-[#efe6d8]">
@@ -219,6 +285,8 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <InstallButton />
+
             {/* Profile Quick Switcher */}
             {profiles.length > 0 && (
               <div className="inline-flex items-center gap-1.5 bg-[#1f1a14] border border-[#30281f] rounded-lg px-2 py-1">
@@ -320,36 +388,62 @@ export function App() {
               natalMoonRashi={natalSnapshot?.moon.rashi ?? null}
             />
 
-            {/* Primary Two-Column Layout: Chart + Controls (Left) & Graha Table (Right) */}
+            {/* Primary Two-Column Layout: Chart + Controls (Left) & Brief + Graha Table (Right) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Left Column */}
               <div className="lg:col-span-5 space-y-3">
-                {/* Chart Mode & Reference Toggles */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Chart Mode, Style & Reference Toggles */}
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="inline-flex rounded-lg bg-[#1f1a14] p-0.5 border border-[#30281f]">
                     <button
                       type="button"
                       onClick={() => setViewMode("gochar")}
-                      className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${
+                      className={`px-2 py-1 rounded-md text-[11px] transition-colors cursor-pointer ${
                         viewMode === "gochar"
                           ? "bg-[#30281f] text-[#efe6d8] font-medium"
                           : "text-[#9c9180] hover:text-[#efe6d8]"
                       }`}
                     >
-                      Gochar Only
+                      Gochar
                     </button>
                     <button
                       type="button"
                       disabled={!natalSnapshot}
                       title={!natalSnapshot ? "Add a profile in Janma tab to enable overlay" : ""}
                       onClick={() => setViewMode("overlay")}
-                      className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`px-2 py-1 rounded-md text-[11px] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         viewMode === "overlay" && natalSnapshot
                           ? "bg-[#a83c2b] text-[#efe6d8] font-medium"
                           : "text-[#9c9180] hover:text-[#efe6d8]"
                       }`}
                     >
-                      Janma + Gochar
+                      Overlay
+                    </button>
+                  </div>
+
+                  {/* North | South Chart Style Toggle */}
+                  <div className="inline-flex rounded-lg bg-[#1f1a14] p-0.5 border border-[#30281f]">
+                    <button
+                      type="button"
+                      onClick={() => setChartStyle("north")}
+                      className={`px-2 py-1 rounded-md text-[11px] transition-colors cursor-pointer ${
+                        chartStyle === "north"
+                          ? "bg-[#30281f] text-[#efe6d8] font-medium"
+                          : "text-[#9c9180] hover:text-[#efe6d8]"
+                      }`}
+                    >
+                      North
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChartStyle("south")}
+                      className={`px-2 py-1 rounded-md text-[11px] transition-colors cursor-pointer ${
+                        chartStyle === "south"
+                          ? "bg-[#30281f] text-[#efe6d8] font-medium"
+                          : "text-[#9c9180] hover:text-[#efe6d8]"
+                      }`}
+                    >
+                      South
                     </button>
                   </div>
 
@@ -363,7 +457,7 @@ export function App() {
                           : "text-[#9c9180] hover:text-[#efe6d8]"
                       }`}
                     >
-                      From Moon
+                      Moon
                     </button>
                     <button
                       type="button"
@@ -376,21 +470,33 @@ export function App() {
                           : "text-[#9c9180] hover:text-[#efe6d8]"
                       }`}
                     >
-                      From Lagna
+                      Lagna
                     </button>
                   </div>
                 </div>
 
-                {/* North Indian Diamond Chart */}
-                <NorthIndianChart
-                  svgRef={chartSvgRef}
-                  refRashi={refRashi}
-                  refLabel={refLabel}
-                  transitGrahas={skySnapshot.grahas}
-                  natalGrahas={viewMode === "overlay" && natalSnapshot ? natalSnapshot.snap.grahas : null}
-                  highlightDashaLords={highlightDashaLords}
-                  subtitle={`${formatIstDateTime(skyDate)} · ${city.name} · Lahiri ${formatAyanamsha(skySnapshot.ayanamsha)}`}
-                />
+                {/* North or South Indian Chart */}
+                {chartStyle === "south" ? (
+                  <SouthIndianChart
+                    svgRef={chartSvgRef}
+                    refRashi={refRashi}
+                    refLabel={refLabel}
+                    transitGrahas={skySnapshot.grahas}
+                    natalGrahas={viewMode === "overlay" && natalSnapshot ? natalSnapshot.snap.grahas : null}
+                    highlightDashaLords={highlightDashaLords}
+                    subtitle={`${formatIstDateTime(skyDate)} · ${city.name} · Lahiri ${formatAyanamsha(skySnapshot.ayanamsha)}`}
+                  />
+                ) : (
+                  <NorthIndianChart
+                    svgRef={chartSvgRef}
+                    refRashi={refRashi}
+                    refLabel={refLabel}
+                    transitGrahas={skySnapshot.grahas}
+                    natalGrahas={viewMode === "overlay" && natalSnapshot ? natalSnapshot.snap.grahas : null}
+                    highlightDashaLords={highlightDashaLords}
+                    subtitle={`${formatIstDateTime(skyDate)} · ${city.name} · Lahiri ${formatAyanamsha(skySnapshot.ayanamsha)}`}
+                  />
+                )}
 
                 {/* Utility Actions: Copy Report & Download PNG */}
                 <div className="grid grid-cols-2 gap-2">
@@ -458,8 +564,16 @@ export function App() {
                 </div>
               </div>
 
-              {/* Right Column: Graha Table */}
+              {/* Right Column: Plain-English Sky Brief + Graha Table */}
               <div className="lg:col-span-7 space-y-3">
+                <div className="bg-[#1f1a14] border border-[#30281f] rounded-xl px-3.5 py-2.5 space-y-0.5">
+                  <div className="text-[10px] uppercase tracking-wider text-[#c89b52] font-medium">
+                    Sky Brief
+                  </div>
+                  <p className="text-xs text-[#efe6d8] leading-snug">{skyBrief.line1}</p>
+                  <p className="text-xs text-[#9c9180] leading-snug">{skyBrief.line2}</p>
+                </div>
+
                 <GrahaTable
                   grahas={skySnapshot.grahas}
                   evaluations={evaluations}
@@ -485,21 +599,36 @@ export function App() {
           <JanmaTab
             profiles={profiles}
             selectedProfileId={selectedProfileId}
+            chartStyle={chartStyle}
             onSelectProfile={handleSelectProfile}
             onSaveProfile={handleSaveProfile}
             onDeleteProfile={handleDeleteProfile}
+            onImportProfiles={handleImportProfiles}
             onJumpSkyToDate={handleJumpSky}
           />
         )}
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-[#2b241c] py-4 mt-8">
+      <footer className="border-t border-[#2b241c] py-4 mt-8 safe-bottom">
         <div className="max-w-5xl mx-auto px-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9c9180]">
           <span>This is a sky instrument, not a consultation.</span>
-          <span className="font-mono">
-            Lahiri Chitrapaksha · Mean Rahu/Ketu · Whole-Sign · 365.25d Vimshottari
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono">
+              Lahiri Chitrapaksha · Mean Rahu/Ketu · Whole-Sign · 365.25d Vimshottari
+            </span>
+            {!isOnline ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#c89b52]/15 border border-[#c89b52]/35 text-[#e5be78] text-[10px]">
+                <WifiOff className="w-3 h-3" />
+                <span>Offline Mode</span>
+              </span>
+            ) : swReady ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#5f9a6d]/12 border border-[#5f9a6d]/30 text-[#8fd19e] text-[10px]">
+                <Wifi className="w-3 h-3" />
+                <span>Offline Ready</span>
+              </span>
+            ) : null}
+          </div>
         </div>
       </footer>
     </div>

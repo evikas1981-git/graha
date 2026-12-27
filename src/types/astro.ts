@@ -167,3 +167,4 @@ export interface PanchangData {
 export type ChartViewMode = "gochar" | "overlay";
 export type ReferenceMode = "chandra" | "lagna";
 export type StepSize = "6h" | "1d" | "7d" | "30d";
+export type ChartStyle = "north" | "south";

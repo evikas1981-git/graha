@@ -1,19 +1,34 @@
-import React, { useMemo, useState } from "react";
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, Pencil, Plus, Trash2, User } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+  User,
+} from "lucide-react";
 import { computeMahadashas, computePratyantardashas, computeSubPeriods } from "../astro/dasha";
 import { computeSkySnapshot } from "../astro/ephemeris";
 import { CITIES, getCityById } from "../data/cities";
 import { GRAHA_META, RASHIS } from "../data/constants";
-import type { SavedProfile } from "../types/astro";
+import type { ChartStyle, SavedProfile } from "../types/astro";
+import { exportProfilesJson, parseProfilesJson } from "../utils/storage";
 import { formatIstDate, localPartsToDate } from "../utils/time";
 import { NorthIndianChart } from "./NorthIndianChart";
+import { SouthIndianChart } from "./SouthIndianChart";
 
 interface JanmaTabProps {
   profiles: SavedProfile[];
   selectedProfileId: string | null;
+  chartStyle: ChartStyle;
   onSelectProfile: (id: string | null) => void;
   onSaveProfile: (profile: SavedProfile) => void;
   onDeleteProfile: (id: string) => void;
+  onImportProfiles: (incoming: SavedProfile[], mode: "merge" | "replace") => void;
   onJumpSkyToDate: (date: Date) => void;
 }
 
@@ -32,15 +47,20 @@ const EMPTY_FORM = {
 export const JanmaTab: React.FC<JanmaTabProps> = ({
   profiles,
   selectedProfileId,
+  chartStyle,
   onSelectProfile,
   onSaveProfile,
   onDeleteProfile,
+  onImportProfiles,
   onJumpSkyToDate,
 }) => {
   const [showForm, setShowForm] = useState(profiles.length === 0);
   const [form, setForm] = useState(EMPTY_FORM);
   const [expandedMD, setExpandedMD] = useState<string | null>(null);
   const [expandedAD, setExpandedAD] = useState<string | null>(null);
+  const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
+  const [backupNotice, setBackupNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeProfile = profiles.find((p) => p.id === selectedProfileId) ?? null;
 
@@ -105,28 +125,126 @@ export const JanmaTab: React.FC<JanmaTabProps> = ({
     setShowForm(false);
   };
 
+  const handleExportJson = () => {
+    if (profiles.length === 0) {
+      setBackupNotice({ tone: "err", text: "Add at least one profile before exporting." });
+      return;
+    }
+    const json = exportProfilesJson(profiles);
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `graha-profiles-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setBackupNotice({ tone: "ok", text: `Exported ${profiles.length} profile(s) to JSON.` });
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const result = parseProfilesJson(text);
+      if (!result.ok) {
+        setBackupNotice({ tone: "err", text: result.error });
+        return;
+      }
+      onImportProfiles(result.profiles, importMode);
+      setBackupNotice({
+        tone: "ok",
+        text: `Imported ${result.profiles.length} profile(s) (${importMode === "merge" ? "merged" : "replaced"}).`,
+      });
+    } catch {
+      setBackupNotice({ tone: "err", text: "Could not read selected file." });
+    }
+  };
+
   const nowMs = Date.now();
 
   return (
     <div className="space-y-4">
       {/* Saved Profiles Strip */}
       <div className="bg-[#1f1a14] border border-[#30281f] rounded-xl p-3.5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-medium text-[#efe6d8]">Saved Janma Profiles</h2>
             <p className="text-[11px] text-[#9c9180]">
-              Stored locally in your browser · Unlocks Overlay &amp; Dasha × Gochar
+              Stored locally in your browser · Export/Import JSON anytime
             </p>
           </div>
-          <button
-            type="button"
-            onClick={startNew}
-            className="px-3 py-1.5 rounded-lg bg-[#a83c2b] hover:bg-[#c94e3a] text-xs font-medium text-[#efe6d8] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Profile</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="px-2.5 py-1.5 rounded-lg bg-[#16130f] border border-[#30281f] hover:border-[#524536] text-xs text-[#efe6d8] inline-flex items-center gap-1 transition-colors cursor-pointer"
+              title="Export saved profiles as JSON"
+            >
+              <Download className="w-3.5 h-3.5 text-[#9c9180]" />
+              <span>Export JSON</span>
+            </button>
+
+            <div className="inline-flex items-center rounded-lg bg-[#16130f] border border-[#30281f] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-2.5 py-1.5 hover:bg-[#262019] text-xs text-[#efe6d8] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                title="Import profiles from a JSON backup"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#9c9180]" />
+                <span>Import JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportMode((m) => (m === "merge" ? "replace" : "merge"))}
+                className="px-2 py-1.5 border-l border-[#30281f] text-[10px] font-mono text-[#9c9180] hover:text-[#efe6d8] cursor-pointer"
+                title="Toggle Import mode: Merge keeps existing profiles; Replace overwrites them"
+              >
+                {importMode}
+              </button>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={startNew}
+              className="px-3 py-1.5 rounded-lg bg-[#a83c2b] hover:bg-[#c94e3a] text-xs font-medium text-[#efe6d8] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Profile</span>
+            </button>
+          </div>
         </div>
+
+        {backupNotice && (
+          <div
+            className={`px-2.5 py-1.5 rounded-lg text-xs border flex items-center justify-between gap-2 ${
+              backupNotice.tone === "ok"
+                ? "bg-[#5f9a6d]/12 border-[#5f9a6d]/35 text-[#8fd19e]"
+                : "bg-[#c96846]/12 border-[#c96846]/35 text-[#e99577]"
+            }`}
+          >
+            <span>{backupNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setBackupNotice(null)}
+              className="text-[11px] opacity-80 hover:opacity-100 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {profiles.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -323,7 +441,7 @@ export const JanmaTab: React.FC<JanmaTabProps> = ({
       {/* Active Natal Chart & Vimshottari Dasha Tree */}
       {activeProfile && natalData && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Left: Natal Summary + North Indian Lagna Chart */}
+          {/* Left: Natal Summary + North/South Indian Lagna Chart */}
           <div className="lg:col-span-5 space-y-3">
             <div className="bg-[#1f1a14] border border-[#30281f] rounded-xl p-3.5 grid grid-cols-3 gap-2">
               <div>
@@ -351,12 +469,21 @@ export const JanmaTab: React.FC<JanmaTabProps> = ({
               </div>
             </div>
 
-            <NorthIndianChart
-              refRashi={natalData.snapshot.lagnaRashi}
-              refLabel="Janma Lagna"
-              transitGrahas={natalData.snapshot.grahas}
-              subtitle={`${activeProfile.name} · ${activeProfile.birthDate} ${activeProfile.birthTime}`}
-            />
+            {chartStyle === "south" ? (
+              <SouthIndianChart
+                refRashi={natalData.snapshot.lagnaRashi}
+                refLabel="Janma Lagna"
+                transitGrahas={natalData.snapshot.grahas}
+                subtitle={`${activeProfile.name} · ${activeProfile.birthDate} ${activeProfile.birthTime}`}
+              />
+            ) : (
+              <NorthIndianChart
+                refRashi={natalData.snapshot.lagnaRashi}
+                refLabel="Janma Lagna"
+                transitGrahas={natalData.snapshot.grahas}
+                subtitle={`${activeProfile.name} · ${activeProfile.birthDate} ${activeProfile.birthTime}`}
+              />
+            )}
           </div>
 
           {/* Right: Expandable Vimshottari Dasha Tree */}

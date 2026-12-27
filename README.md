@@ -1,4 +1,4 @@
-# Graha (ग्रह · Live) v2
+# Graha (ग्रह · Live) v2.1 — Installable Offline PWA
 
 A calm, client-side Vedic Gochar & Janma sky instrument built with React, TypeScript, Vite, Tailwind CSS, and `astronomy-engine`.
 
@@ -11,6 +11,10 @@ A calm, client-side Vedic Gochar & Janma sky instrument built with React, TypeSc
 ## Features
 
 - **Real Client-Side Ephemeris:** Exact Lahiri (Chitrapaksha) ayanamsha, true ecliptic-of-date planetary longitudes via `astronomy-engine`, mean lunar nodes (Rahu/Ketu in exact 180° opposition), true sidereal Lagna, and whole-sign houses.
+- **Installable Standalone PWA (100% Offline):** Pre-caches all app assets via Workbox service worker, includes custom North Indian diamond app icons, safe-area support, header Install button, and live Offline Ready / Offline Mode indicator.
+- **North & South Indian Charts (SVG):** Switch cleanly between North Indian diamond and South Indian fixed-sign grid while preserving Gochar/Overlay colors, Dasha lord rings, and PNG export.
+- **Today's Plain-English Sky Brief:** Compact 2-line grounded summary of active Dasha lords, Shubh/Vedha/Caution counts, and active Sade Sati / Guru Bala flags.
+- **Profile JSON Backup & Restore:** Export and import saved birth profiles as validated JSON (Merge or Replace).
 - **North Indian Diamond Chart (SVG):** Symmetric counter-clockwise 12-house chart with `Gochar Only` and `Janma + Gochar Overlay` modes, `From Moon (Chandra)` and `From Lagna` reference toggles, Dasha lord rings, and high-res PNG export.
 - **Phaladeepika + Classical Gochar Vedha:** Automatic obstruction checks with classical exception pairs (Surya–Shani, Chandra–Budha), status pills (`Vakri`, `Asta`, `Exalted`/`Debilitated`, `Sandhi`), and tap-to-expand explanations.
 - **Active Transit Signals:** Automatic detection of Sade Sati (Rising / Peak / Setting), Ashtama Shani, Kantaka Shani, Guru Bala, and Rahu–Ketu transit axis.
